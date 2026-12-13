@@ -1,0 +1,67 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/touch_controls.gd" id="1_script"]
+[ext_resource type="Texture2D" path="res://assets/ui/touch_left.png" id="2_left"]
+[ext_resource type="Texture2D" path="res://assets/ui/touch_right.png" id="3_right"]
+[ext_resource type="Texture2D" path="res://assets/ui/touch_jump.png" id="4_jump"]
+[ext_resource type="Texture2D" path="res://assets/ui/touch_attack.png" id="5_attack"]
+[ext_resource type="Texture2D" path="res://assets/ui/touch_pause.png" id="6_pause"]
+
+[node name="TouchControls" type="CanvasLayer"]
+layer = 10
+script = ExtResource("1_script")
+
+[node name="BottomLeft" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+grow_vertical = 0
+
+[node name="LeftBtn" type="TouchScreenButton" parent="BottomLeft"]
+position = Vector2(16, -54)
+scale = Vector2(1.25, 1.25)
+texture_normal = ExtResource("2_left")
+passby_press = true
+action = "move_left"
+
+[node name="RightBtn" type="TouchScreenButton" parent="BottomLeft"]
+position = Vector2(68, -54)
+scale = Vector2(1.25, 1.25)
+texture_normal = ExtResource("3_right")
+passby_press = true
+action = "move_right"
+
+[node name="BottomRight" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 0
+grow_vertical = 0
+
+[node name="AttackBtn" type="TouchScreenButton" parent="BottomRight"]
+position = Vector2(-108, -54)
+scale = Vector2(1.25, 1.25)
+texture_normal = ExtResource("5_attack")
+action = "attack"
+
+[node name="JumpBtn" type="TouchScreenButton" parent="BottomRight"]
+position = Vector2(-56, -54)
+scale = Vector2(1.25, 1.25)
+texture_normal = ExtResource("4_jump")
+action = "jump"
+
+[node name="TopRight" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+grow_horizontal = 0
+
+[node name="PauseBtn" type="TouchScreenButton" parent="TopRight"]
+position = Vector2(-40, 8)
+texture_normal = ExtResource("6_pause")
+action = "pause"

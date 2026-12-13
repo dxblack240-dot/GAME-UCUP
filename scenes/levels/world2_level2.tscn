@@ -1,0 +1,130 @@
+[gd_scene load_steps=19 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/level_controller.gd" id="1_ctrl"]
+[ext_resource type="Texture2D" path="res://assets/tilesets/cave_tiles.png" id="2_tiles"]
+[ext_resource type="Texture2D" path="res://assets/backgrounds/cave_bg_rock.png" id="3_bg1"]
+[ext_resource type="Texture2D" path="res://assets/backgrounds/cave_bg_crystals.png" id="4_bg2"]
+[ext_resource type="PackedScene" path="res://scenes/player/player.tscn" id="5_player"]
+[ext_resource type="PackedScene" path="res://scenes/ui/hud.tscn" id="6_hud"]
+[ext_resource type="PackedScene" path="res://scenes/ui/touch_controls.tscn" id="7_touch"]
+[ext_resource type="PackedScene" path="res://scenes/ui/pause_menu.tscn" id="8_pause"]
+[ext_resource type="PackedScene" path="res://scenes/ui/game_over_screen.tscn" id="9_gameover"]
+[ext_resource type="PackedScene" path="res://scenes/ui/victory_screen.tscn" id="10_victory"]
+[ext_resource type="PackedScene" path="res://scenes/objects/moving_platform.tscn" id="11_obj"]
+[ext_resource type="PackedScene" path="res://scenes/objects/hazard_spikes.tscn" id="12_obj"]
+[ext_resource type="PackedScene" path="res://scenes/objects/coin.tscn" id="13_obj"]
+[ext_resource type="PackedScene" path="res://scenes/objects/checkpoint.tscn" id="14_obj"]
+[ext_resource type="PackedScene" path="res://scenes/objects/level_gate.tscn" id="15_obj"]
+[ext_resource type="PackedScene" path="res://scenes/enemies/heavy_enemy.tscn" id="16_obj"]
+[ext_resource type="PackedScene" path="res://scenes/enemies/ranged_enemy.tscn" id="17_obj"]
+[ext_resource type="PackedScene" path="res://scenes/enemies/flying_enemy.tscn" id="18_obj"]
+
+[node name="Level" type="Node2D"]
+script = ExtResource("1_ctrl")
+tileset_texture = ExtResource("2_tiles")
+tile_rows = PackedStringArray("B..............................................................................................B",
+"B..............................................................................................B",
+"B..............................................................................................B",
+"B..............................................................................................B",
+"B..............................................................................................B",
+"B..............................................................................................B",
+"B..............................................................................................B",
+"B..............................................................................................B",
+"B..............................................................................................B",
+"B..............................................................................................B",
+"B...........................------.................------......................................B",
+"B...........................................................................------.............B",
+"B..............................................................................................B",
+"B......................###############.........................................................B",
+"###############........===============........################........##########################",
+"===============........===============........================........==========================",
+"===============........===============........================........==========================")
+level_width_px = 1536
+
+[node name="ParallaxBackground" type="ParallaxBackground" parent="."]
+
+[node name="FarLayer" type="ParallaxLayer" parent="ParallaxBackground"]
+motion_scale = Vector2(0.15, 0.1)
+motion_mirroring = Vector2(480, 0)
+
+[node name="Sprite2D" type="Sprite2D" parent="ParallaxBackground/FarLayer"]
+texture = ExtResource("3_bg1")
+centered = false
+
+[node name="NearLayer" type="ParallaxLayer" parent="ParallaxBackground"]
+motion_scale = Vector2(0.4, 0.2)
+motion_mirroring = Vector2(480, 0)
+
+[node name="Sprite2D" type="Sprite2D" parent="ParallaxBackground/NearLayer"]
+texture = ExtResource("4_bg2")
+centered = false
+
+[node name="TileMapLayer" type="TileMapLayer" parent="."]
+
+[node name="Objects" type="Node2D" parent="."]
+
+[node name="MovingPlat1" parent="Objects" instance=ExtResource("11_obj")]
+position = Vector2(264, 208)
+move_offset = Vector2(64, -12)
+
+[node name="MovingPlat2" parent="Objects" instance=ExtResource("11_obj")]
+position = Vector2(632, 192)
+move_offset = Vector2(64, 12)
+
+[node name="MovingPlat3" parent="Objects" instance=ExtResource("11_obj")]
+position = Vector2(1016, 208)
+move_offset = Vector2(64, 0)
+
+[node name="Spikes1" parent="Objects" instance=ExtResource("12_obj")]
+position = Vector2(424, 208)
+
+[node name="Spikes2" parent="Objects" instance=ExtResource("12_obj")]
+position = Vector2(872, 224)
+
+[node name="Spikes3" parent="Objects" instance=ExtResource("12_obj")]
+position = Vector2(1192, 224)
+
+[node name="Coin1" parent="Objects" instance=ExtResource("13_obj")]
+position = Vector2(296, 160)
+
+[node name="Coin2" parent="Objects" instance=ExtResource("13_obj")]
+position = Vector2(504, 144)
+
+[node name="Coin3" parent="Objects" instance=ExtResource("13_obj")]
+position = Vector2(872, 144)
+
+[node name="Coin4" parent="Objects" instance=ExtResource("13_obj")]
+position = Vector2(1272, 160)
+
+[node name="Checkpoint" parent="Objects" instance=ExtResource("14_obj")]
+position = Vector2(776, 224)
+
+[node name="LevelGate" parent="Objects" instance=ExtResource("15_obj")]
+position = Vector2(1464, 224)
+
+[node name="Enemies" type="Node2D" parent="."]
+
+[node name="Golem1" parent="Enemies" instance=ExtResource("16_obj")]
+position = Vector2(520, 208)
+
+[node name="Archer1" parent="Enemies" instance=ExtResource("17_obj")]
+position = Vector2(952, 224)
+
+[node name="Bat1" parent="Enemies" instance=ExtResource("18_obj")]
+position = Vector2(1064, 128)
+
+[node name="Golem2" parent="Enemies" instance=ExtResource("16_obj")]
+position = Vector2(1320, 224)
+
+[node name="Player" parent="." instance=ExtResource("5_player")]
+position = Vector2(56, 224)
+
+[node name="HUD" parent="." instance=ExtResource("6_hud")]
+
+[node name="TouchControls" parent="." instance=ExtResource("7_touch")]
+
+[node name="PauseMenu" parent="." instance=ExtResource("8_pause")]
+
+[node name="GameOverScreen" parent="." instance=ExtResource("9_gameover")]
+
+[node name="VictoryScreen" parent="." instance=ExtResource("10_victory")]

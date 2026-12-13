@@ -1,0 +1,45 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/enemies/heavy_enemy.gd" id="1_script"]
+[ext_resource type="Texture2D" path="res://assets/enemies/golem_sheet.png" id="2_tex"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_body"]
+size = Vector2(18, 22)
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_contact"]
+size = Vector2(20, 22)
+
+[node name="HeavyEnemy" type="CharacterBody2D" groups=["enemies"]]
+collision_layer = 4
+collision_mask = 34
+script = ExtResource("1_script")
+max_hp = 4
+move_speed = 28.0
+chase_speed = 55.0
+score_value = 120
+
+[node name="Sprite2D" type="Sprite2D" parent="."]
+position = Vector2(0, -16)
+texture = ExtResource("2_tex")
+hframes = 4
+vframes = 6
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+position = Vector2(0, -11)
+shape = SubResource("RectangleShape2D_body")
+
+[node name="ContactArea" type="Area2D" parent="."]
+collision_layer = 0
+collision_mask = 1
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="ContactArea"]
+position = Vector2(0, -11)
+shape = SubResource("RectangleShape2D_contact")
+
+[node name="LedgeRay" type="RayCast2D" parent="."]
+position = Vector2(-14, -2)
+target_position = Vector2(0, 12)
+collision_mask = 34
+
+[node name="VisibleOnScreenNotifier2D" type="VisibleOnScreenNotifier2D" parent="."]
+rect = Rect2(-32, -40, 64, 56)
