@@ -56,14 +56,15 @@ func _build_tilemap() -> bool:
 	body.name = "TileCollision"
 	body.collision_layer = WALLS_LAYER
 	body.collision_mask = 0
-	add_child(body)
 
 	_build_solid_collision(body)
 	_build_platform_collision(body)
 	if body.get_child_count() == 0:
 		push_error("LevelController: 0 collision shape terbentuk (%s)" % scene_file_path)
-		body.queue_free()
+		body.free()
 		return false
+
+	add_child(body)
 
 	queue_redraw()
 	print("LevelController: %d baris tile, %d collision shape (%s)" % [
