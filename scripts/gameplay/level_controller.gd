@@ -21,6 +21,8 @@ const TILE_COLUMN: Dictionary = {"#": 0, "=": 1, "-": 2, "B": 3}
 @onready var game_over_screen: CanvasLayer = $GameOverScreen
 @onready var victory_screen: CanvasLayer = $VictoryScreen
 
+var _level_finished: bool = false
+
 func _ready() -> void:
 	_build_tilemap()
 	if player:
@@ -55,8 +57,6 @@ func _build_tilemap() -> void:
 	_build_solid_collision(body)
 	_build_platform_collision(body)
 	queue_redraw()
-	print("LevelController: %d baris tile, %d collision shape (%s)" % [
-		tile_rows.size(), body.get_child_count(), scene_file_path])
 
 func _draw() -> void:
 	if tileset_texture == null:
@@ -73,7 +73,6 @@ func _draw() -> void:
 				Rect2(x * TILE, y * TILE, TILE, TILE),
 				Rect2(col * TILE, 0, TILE, TILE))
 
-# Rentang kolom [mulai, akhir) berurutan pada satu baris yang karakternya ada di `chars`.
 func _runs_in_row(row: String, chars: String) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	var start: int = -1
@@ -86,10 +85,8 @@ func _runs_in_row(row: String, chars: String) -> Array[Vector2i]:
 			start = -1
 	return out
 
-# Tile padat: gabungkan run yang sama persis pada baris-baris berurutan menjadi satu kotak
-# supaya tidak ada sambungan antar-kotak yang bisa menahan pemain.
 func _build_solid_collision(body: StaticBody2D) -> void:
-	var open: Dictionary = {}  # Vector2i(x0, x1) -> baris awal
+	var open: Dictionary = {}
 	for y in range(tile_rows.size() + 1):
 		var runs: Array[Vector2i] = []
 		if y < tile_rows.size():
@@ -104,7 +101,6 @@ func _build_solid_collision(body: StaticBody2D) -> void:
 			if not open.has(run):
 				open[run] = y
 
-# Platform tipis: one-way, tinggi 6 px di bagian atas tile.
 func _build_platform_collision(body: StaticBody2D) -> void:
 	for y in range(tile_rows.size()):
 		for run in _runs_in_row(tile_rows[y], PLATFORM_CHARS):
@@ -129,9 +125,15 @@ func _add_box(body: StaticBody2D, x0: int, y0: int, x1: int, y1: int, one_way: b
 	body.add_child(cs)
 
 func _on_player_died() -> void:
+	if _level_finished:
+		return
+	_level_finished = true
 	game_over_screen.call("show_game_over")
 
 func _on_level_completed() -> void:
+	if _level_finished or (player and player.is_dead()):
+		return
+	_level_finished = true
 	GameManager.complete_current_level()
 	victory_screen.call("show_victory", false)
 
@@ -139,5 +141,8 @@ func _on_boss_defeated() -> void:
 	await get_tree().create_timer(1.0).timeout
 	if not is_inside_tree():
 		return
+	if _level_finished or (player and player.is_dead()):
+		return
+	_level_finished = true
 	GameManager.complete_current_level()
 	victory_screen.call("show_victory", true)

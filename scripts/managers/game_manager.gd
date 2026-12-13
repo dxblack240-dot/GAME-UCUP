@@ -23,8 +23,10 @@ var hp: int = MAX_HP
 var lives: int = STARTING_LIVES
 var level_coins: int = 0
 var score: int = 0
+var _level_start_score: int = 0
 var checkpoint_position: Vector2 = Vector2.ZERO
 var has_checkpoint: bool = false
+var is_end_screen_active: bool = false
 
 func _ready() -> void:
 	apply_performance_settings()
@@ -36,29 +38,38 @@ func apply_performance_settings() -> void:
 func start_new_game() -> void:
 	lives = STARTING_LIVES
 	score = 0
+	_level_start_score = 0
 	load_level(0)
 
 func continue_game() -> void:
 	lives = STARTING_LIVES
+	score = 0
+	_level_start_score = 0
 	var idx: int = clampi(int(SaveManager.data.get("last_level_index", 0)), 0, LEVELS.size() - 1)
 	load_level(idx)
 
-func load_level(index: int) -> void:
+func load_level(index: int, is_retry: bool = false) -> void:
 	current_level_index = clampi(index, 0, LEVELS.size() - 1)
 	hp = MAX_HP
 	level_coins = 0
 	has_checkpoint = false
 	checkpoint_position = Vector2.ZERO
+	is_end_screen_active = false
+	if is_retry:
+		score = _level_start_score
+	else:
+		_level_start_score = score
 	get_tree().paused = false
 	var info: Dictionary = LEVELS[current_level_index]
 	AudioManager.play_bgm(String(info["bgm"]))
 	get_tree().change_scene_to_file(String(info["scene"]))
 
 func restart_current_level() -> void:
-	load_level(current_level_index)
+	load_level(current_level_index, true)
 
 func go_to_main_menu() -> void:
 	get_tree().paused = false
+	is_end_screen_active = false
 	AudioManager.stop_bgm()
 	boss_hp_changed.emit(0, 1, false)
 	get_tree().change_scene_to_file("res://scenes/ui/main_menu.tscn")

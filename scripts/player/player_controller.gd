@@ -33,6 +33,7 @@ var _was_on_floor: bool = false
 
 var _is_attacking: bool = false
 var _is_hurt: bool = false
+var _hurt_timer: float = 0.0
 var _is_dead: bool = false
 var _invuln_timer: float = 0.0
 var _land_timer: float = 0.0
@@ -41,12 +42,17 @@ var _spawn_position: Vector2 = Vector2.ZERO
 
 func _ready() -> void:
 	add_to_group("player")
-	_spawn_position = global_position
+	_spawn_position = global_position + Vector2(0, -2)
 	if GameManager.has_checkpoint:
-		global_position = GameManager.checkpoint_position
+		global_position = GameManager.checkpoint_position + Vector2(0, -2)
+	else:
+		global_position = _spawn_position
 	attack_shape.disabled = true
 	attack_hitbox.body_entered.connect(_on_attack_hitbox_body_entered)
 	anim.animation_finished.connect(_on_animation_finished)
+
+func is_dead() -> bool:
+	return _is_dead
 
 func _physics_process(delta: float) -> void:
 	if _is_dead:
@@ -57,13 +63,18 @@ func _physics_process(delta: float) -> void:
 
 	_tick += 1
 	if _invuln_timer > 0.0:
-		_invuln_timer -= delta
+		_invuln_timer = maxf(0.0, _invuln_timer - delta)
 		sprite.modulate.a = 0.5 if int(_invuln_timer * 16.0) % 2 == 0 else 1.0
 	else:
 		sprite.modulate.a = 1.0
 
+	if _is_hurt:
+		_hurt_timer -= delta
+		if _hurt_timer <= 0.0:
+			_is_hurt = false
+
 	if _land_timer > 0.0:
-		_land_timer -= delta
+		_land_timer = maxf(0.0, _land_timer - delta)
 
 	if is_on_floor() and velocity.y >= 0.0:
 		_last_ground_tick = _tick
@@ -143,7 +154,8 @@ func _physics_process(delta: float) -> void:
 
 func _start_attack() -> void:
 	_is_attacking = true
-	attack_shape.disabled = false
+	attack_hitbox.position.x = 16.0 * _facing
+	attack_shape.set_deferred("disabled", false)
 	AudioManager.play_sfx("attack")
 	_play_anim("attack")
 
@@ -152,20 +164,22 @@ func _on_attack_hitbox_body_entered(body: Node2D) -> void:
 		body.take_damage(1, Vector2(_facing * 140.0, -90.0))
 
 func take_damage(amount: int, knockback: Vector2 = Vector2(-120.0, -140.0)) -> void:
-	if _is_dead or _invuln_timer > 0.0:
+	if amount <= 0 or _is_dead or _invuln_timer > 0.0:
 		return
 	_is_hurt = true
+	_hurt_timer = 0.30
 	_is_attacking = false
-	attack_shape.disabled = true
+	attack_shape.set_deferred("disabled", true)
 	_invuln_timer = 1.0
 	velocity = knockback
 	AudioManager.play_sfx("hurt")
 
-	var new_hp: int = GameManager.hp - amount
+	var new_hp: int = maxi(0, GameManager.hp - amount)
 	GameManager.set_hp(new_hp)
 	if new_hp <= 0:
 		_die()
 	else:
+		anim.stop()
 		_play_anim("hurt")
 
 func _handle_pitfall() -> void:
@@ -176,9 +190,12 @@ func _handle_pitfall() -> void:
 	_die()
 
 func _die() -> void:
+	if _is_dead:
+		return
 	_is_dead = true
 	_is_attacking = false
-	attack_shape.disabled = true
+	_is_hurt = false
+	attack_shape.set_deferred("disabled", true)
 	_play_anim("death")
 	await get_tree().create_timer(0.9).timeout
 	if not is_inside_tree():
@@ -187,9 +204,15 @@ func _die() -> void:
 		GameManager.set_hp(GameManager.MAX_HP)
 		_is_dead = false
 		_is_hurt = false
-		_invuln_timer = 1.2
+		_hurt_timer = 0.0
+		_is_attacking = false
+		_can_double_jump = false
+		_last_ground_tick = NEVER_TICK
+		_last_jump_press_tick = NEVER_TICK
+		_invuln_timer = 1.5
 		velocity = Vector2.ZERO
-		global_position = GameManager.checkpoint_position if GameManager.has_checkpoint else _spawn_position
+		var safe_pos: Vector2 = GameManager.checkpoint_position if GameManager.has_checkpoint else _spawn_position
+		global_position = safe_pos + Vector2(0, -2)
 	else:
 		player_died.emit()
 
@@ -218,8 +241,9 @@ func _play_anim(anim_name: String) -> void:
 func _on_animation_finished(anim_name: StringName) -> void:
 	if anim_name == &"attack":
 		_is_attacking = false
-		attack_shape.disabled = true
+		attack_shape.set_deferred("disabled", true)
 	elif anim_name == &"hurt":
 		_is_hurt = false
+		_hurt_timer = 0.0
 	elif anim_name == &"land":
 		_land_timer = 0.0

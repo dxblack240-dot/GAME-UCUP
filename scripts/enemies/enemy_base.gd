@@ -73,7 +73,7 @@ func _get_player() -> Node2D:
 	return null
 
 func _on_contact_body_entered(body: Node2D) -> void:
-	if state == State.DEATH:
+	if state == State.DEATH or state == State.HURT:
 		return
 	if body.is_in_group("player") and body.has_method("take_damage"):
 		var dir: float = signf(body.global_position.x - global_position.x)
