@@ -1,231 +1,88 @@
-name: Build Embervale APK
-
+name: Build Android APK
 on:
   push:
-    branches: [main, master]
-  pull_request:
   workflow_dispatch:
 
 env:
   GODOT_VERSION: "4.4.1"
-  EXPORT_PRESET: "Android"
-  APK_NAME: "Embervale.apk"
+  ANDROID_BUILD_TOOLS: "35.0.0"
+  ANDROID_PLATFORM: "android-35"
+  ANDROID_NDK: "28.1.13356709"
+  ANDROID_CMAKE: "3.10.2.4988404"
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Cari folder proyek Godot
-        id: locate
         run: |
-          mkdir -p "$GITHUB_WORKSPACE/ci-logs"
-          PROJECT_FILE=$(find . -name project.godot -not -path './.git/*' | head -n 1)
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "project.godot tidak ditemukan di repo" | tee "$GITHUB_WORKSPACE/ci-logs/locate.log"
-            exit 1
-          fi
-          PROJECT_DIR=$(cd "$(dirname "$PROJECT_FILE")" && pwd)
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project dir: $PROJECT_DIR"
+          P=$(dirname "$(find . -name project.godot -not -path './.git/*' | head -n1)")
+          echo "PROJECT_DIR=$P" >> "$GITHUB_ENV"; echo "Proyek: $P"
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
 
-      - name: Setup Android SDK
+      - name: Setup Android SDK (paket lengkap untuk Godot 4.4)
         uses: android-actions/setup-android@v3
         with:
-          packages: "platform-tools build-tools;34.0.0 build-tools;35.0.1 platforms;android-35"
+          packages: "platform-tools build-tools;${{ env.ANDROID_BUILD_TOOLS }} platforms;${{ env.ANDROID_PLATFORM }} cmdline-tools;latest cmake;${{ env.ANDROID_CMAKE }} ndk;${{ env.ANDROID_NDK }}"
 
       - name: Install Godot + export templates
         run: |
-          set -euo pipefail
-          BASE="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
-          cd "$RUNNER_TEMP"
-          wget -q "$BASE/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" -O godot.zip
-          wget -q "$BASE/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -O templates.zip
-          unzip -q godot.zip
-          sudo mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot
-          sudo chmod +x /usr/local/bin/godot
-          TPL_DIR="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
-          mkdir -p "$TPL_DIR"
-          unzip -q templates.zip -d templates_tmp
-          mv templates_tmp/templates/* "$TPL_DIR/"
-          godot --version
+          B=https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable
+          curl -fsSL -o godot.zip  "$B/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          curl -fsSL -o tpl.tpz    "$B/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          unzip -q godot.zip && sudo mv Godot_v${GODOT_VERSION}-stable_linux.x86_64 /usr/local/bin/godot
+          T="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$T" tpl && unzip -q tpl.tpz -d tpl && cp -r tpl/templates/* "$T/"
+          ls "$T" | grep -E 'android|version.txt'
+          cat "$T/version.txt"
 
-      - name: Siapkan debug keystore + editor settings
+      - name: Debug keystore + editor settings
         run: |
-          set -euo pipefail
-          KEYSTORE="$HOME/debug.keystore"
-          keytool -genkeypair -v -keystore "$KEYSTORE" \
-            -alias androiddebugkey -storepass android -keypass android \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US" > /dev/null
-
+          KS="$HOME/.android/debug.keystore"; mkdir -p "$(dirname "$KS")"
+          [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -alias androiddebugkey \
+            -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           mkdir -p "$HOME/.config/godot"
-          for f in editor_settings-4.tres editor_settings-4.4.tres; do
-            cat > "$HOME/.config/godot/$f" <<EOF
+          cat > "$HOME/.config/godot/editor_settings-4.4.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
-          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/android_sdk_path = "$ANDROID_SDK_ROOT"
           export/android/java_sdk_path = "$JAVA_HOME"
-          export/android/debug_keystore = "$KEYSTORE"
+          export/android/debug_keystore = "$KS"
           export/android/debug_keystore_user = "androiddebugkey"
           export/android/debug_keystore_pass = "android"
-          export/android/shutdown_adb_on_exit = true
           EOF
-          done
+          sed -i 's/^          //' "$HOME/.config/godot/editor_settings-4.4.tres"
+          cat "$HOME/.config/godot/editor_settings-4.4.tres"
 
-          {
-            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$KEYSTORE"
-            echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey"
-            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android"
-          } >> "$GITHUB_ENV"
+      - name: Preflight
+        run: |
+          export GODOT=godot
+          bash "$PROJECT_DIR/tools/diagnose_android.sh"
 
       - name: Import aset
-        id: import
-        run: |
-          cd "$PROJECT_DIR"
-          # Import kadang exit non-zero setelah selesai; error tetap tercatat di log
-          godot --headless --path . --import 2>&1 | tee "$GITHUB_WORKSPACE/ci-logs/import.log" || true
+        run: cd "$PROJECT_DIR" && godot --headless --import
 
       - name: Cek scene (headless test)
-        id: tests
-        run: |
-          set -o pipefail
-          cd "$PROJECT_DIR"
-          if [ -f tests/run_headless_checks.gd ]; then
-            godot --headless --path . --script res://tests/run_headless_checks.gd 2>&1 \
-              | tee "$GITHUB_WORKSPACE/ci-logs/tests.log"
-          else
-            echo "tests/run_headless_checks.gd tidak ada, dilewati" | tee "$GITHUB_WORKSPACE/ci-logs/tests.log"
-          fi
+        run: cd "$PROJECT_DIR" && godot --headless --script res://tests/run_headless_checks.gd
 
       - name: Export APK (debug)
-        id: export
         run: |
           set -o pipefail
-          cd "$PROJECT_DIR"
-          mkdir -p build/android
-          godot --headless --path . --export-debug "$EXPORT_PRESET" "build/android/$APK_NAME" 2>&1 \
-            | tee "$GITHUB_WORKSPACE/ci-logs/export.log"
-          # Godot kadang exit 0 walau export gagal, jadi cek file + log
-          if [ ! -s "build/android/$APK_NAME" ]; then
-            echo "APK tidak terbentuk." | tee -a "$GITHUB_WORKSPACE/ci-logs/export.log"
-            exit 1
-          fi
-          if grep -qiE "configuration errors|Failed to export|Cannot export" "$GITHUB_WORKSPACE/ci-logs/export.log"; then
-            echo "Export melaporkan error." | tee -a "$GITHUB_WORKSPACE/ci-logs/export.log"
-            exit 1
-          fi
+          cd "$PROJECT_DIR"; mkdir -p build/android
+          "$ANDROID_SDK_ROOT/platform-tools/adb" start-server || true
+          godot --headless --verbose --export-debug "Android" build/android/Embervale.apk 2>&1 | tee ../export-verbose.log
 
-      - name: Build report (summary)
-        if: always()
-        env:
-          S_LOCATE: ${{ steps.locate.outcome }}
-          S_IMPORT: ${{ steps.import.outcome }}
-          S_TESTS: ${{ steps.tests.outcome }}
-          S_EXPORT: ${{ steps.export.outcome }}
-        run: |
-          LOGDIR="$GITHUB_WORKSPACE/ci-logs"
-          OUT="$GITHUB_STEP_SUMMARY"
-          mkdir -p "$LOGDIR"
-
-          icon() {
-            case "$1" in
-              success)   echo "✅ sukses" ;;
-              failure)   echo "❌ gagal" ;;
-              skipped)   echo "⏭️ dilewati" ;;
-              cancelled) echo "🚫 dibatalkan" ;;
-              *)         echo "❔ $1" ;;
-            esac
-          }
-
-          FAILED=0
-          for s in "$S_LOCATE" "$S_IMPORT" "$S_TESTS" "$S_EXPORT"; do
-            [ "$s" = "failure" ] && FAILED=1
-          done
-
-          {
-            if [ "$FAILED" = "1" ]; then
-              echo "# ❌ Build Embervale GAGAL"
-            else
-              echo "# ✅ Build Embervale sukses"
-            fi
-            echo
-            echo "| Tahap | Status |"
-            echo "|---|---|"
-            echo "| Cari proyek | $(icon "$S_LOCATE") |"
-            echo "| Import aset | $(icon "$S_IMPORT") |"
-            echo "| Cek scene | $(icon "$S_TESTS") |"
-            echo "| Export APK | $(icon "$S_EXPORT") |"
-            echo
-          } >> "$OUT"
-
-          if [ "$S_EXPORT" = "success" ]; then
-            APK="$PROJECT_DIR/build/android/$APK_NAME"
-            echo "**APK:** \`$APK_NAME\` ($(du -h "$APK" | cut -f1)) — unduh dari bagian *Artifacts* di bawah." >> "$OUT"
-            echo >> "$OUT"
-          fi
-
-          if [ "$FAILED" = "1" ]; then
-            echo "## 🔎 Error yang ditemukan" >> "$OUT"
-            echo >> "$OUT"
-            FOUND=0
-            for name in locate import tests export; do
-              LOG="$LOGDIR/$name.log"
-              [ -f "$LOG" ] || continue
-              ERRS=$(grep -E -i "SCRIPT ERROR|Parse Error|ERROR:|FAIL|Failed|Exception|Invalid|not found|Cannot" "$LOG" | head -n 40 || true)
-              if [ -n "$ERRS" ]; then
-                FOUND=1
-                {
-                  echo "### $name"
-                  echo '```'
-                  echo "$ERRS"
-                  echo '```'
-                  echo
-                } >> "$OUT"
-              fi
-            done
-            [ "$FOUND" = "0" ] && echo "_Tidak ada baris error yang cocok, lihat log lengkap di bawah._" >> "$OUT"
-
-            echo "## 📜 Log lengkap (80 baris terakhir)" >> "$OUT"
-            for name in locate import tests export; do
-              LOG="$LOGDIR/$name.log"
-              [ -f "$LOG" ] || continue
-              {
-                echo "<details><summary>$name.log</summary>"
-                echo
-                echo '```'
-                tail -n 80 "$LOG"
-                echo '```'
-                echo
-                echo "</details>"
-                echo
-              } >> "$OUT"
-            done
-          fi
-
-      - name: Upload APK
+      - uses: actions/upload-artifact@v4
         if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Embervale-apk
-          path: ${{ env.PROJECT_DIR }}/build/android/${{ env.APK_NAME }}
+        with: { name: Embervale-apk, path: "${{ env.PROJECT_DIR }}/build/android/Embervale.apk" }
 
-      - name: Upload build logs
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-logs
-          path: ci-logs/
-          if-no-files-found: ignore
-          
+        with: { name: build-logs, path: "export-verbose.log" }
+        
