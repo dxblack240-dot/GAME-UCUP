@@ -20,10 +20,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # "true" = setelah ekstrak sukses, jalankan build-apk.yml otomatis
+  # "true" = setelah ekstrak sukses, jalankan build.yml otomatis
   TRIGGER_BUILD: "true"
   # Nama file workflow build yang mau dipicu
-  BUILD_WORKFLOW: "build-apk.yml"
+  BUILD_WORKFLOW: "build.yml"
   # Ada secret EXTRACT_PAT (token dengan izin "workflow")? Kalau ya, file di
   # .github/workflows di dalam ZIP ikut diekstrak. Kalau tidak, dilewati.
   HAS_PAT: ${{ secrets.EXTRACT_PAT != '' }}
