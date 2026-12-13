@@ -30,7 +30,7 @@ func _process(delta: float) -> void:
 
 func _set_active(active: bool) -> void:
 	_is_active = active
-	shape.set_deferred("disabled", not active)
+	shape.disabled = not active
 
 func _on_body_entered(body: Node2D) -> void:
 	if _is_active and body.is_in_group("player") and body.has_method("take_damage"):

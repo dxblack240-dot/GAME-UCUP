@@ -14,22 +14,15 @@ func _ready() -> void:
 	settings_overlay.set("_return_to_menu", false)
 
 	btn_resume.pressed.connect(_toggle_pause)
-	btn_restart.pressed.connect(func() -> void:
-		GameManager.lives = GameManager.STARTING_LIVES
-		GameManager.restart_current_level()
-	)
+	btn_restart.pressed.connect(func() -> void: GameManager.restart_current_level())
 	btn_settings.pressed.connect(func() -> void: settings_overlay.visible = true)
 	btn_menu.pressed.connect(func() -> void: GameManager.go_to_main_menu())
 
 func _unhandled_input(event: InputEvent) -> void:
-	if GameManager.is_end_screen_active:
-		return
 	if event.is_action_pressed("pause"):
 		_toggle_pause()
 
 func _toggle_pause() -> void:
-	if GameManager.is_end_screen_active:
-		return
 	var next_paused: bool = not get_tree().paused
 	get_tree().paused = next_paused
 	visible = next_paused
