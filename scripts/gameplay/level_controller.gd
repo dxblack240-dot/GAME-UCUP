@@ -1,11 +1,22 @@
 extends Node2D
 
+# Tilemap level dibangun dari `tile_rows` tanpa API TileSet/TileData runtime.
+# Visual digambar langsung lewat _draw(); collision dibuat dari StaticBody2D
+# dengan RectangleShape2D hasil penggabungan tile yang bersebelahan.
+
+const TILE: int = 16
+const WALLS_LAYER: int = 2          # layer fisik "walls" (player mask mencakup bit ini)
+const SOLID_CHARS: String = "#=B"
+const PLATFORM_CHARS: String = "-"
+const PLATFORM_HEIGHT: float = 6.0  # one-way: hanya 6 px bagian atas tile
+# Kolom tile pada forest_tiles.png / cave_tiles.png / castle_tiles.png
+const TILE_COLUMN: Dictionary = {"#": 0, "=": 1, "-": 2, "B": 3}
+
 @export var tileset_texture: Texture2D
 @export var tile_rows: PackedStringArray = []
 @export var level_width_px: int = 1280
 @export var is_boss_level: bool = false
 
-@onready var tile_map_layer: TileMapLayer = $TileMapLayer
 @onready var player: PlayerController = $Player
 @onready var game_over_screen: CanvasLayer = $GameOverScreen
 @onready var victory_screen: CanvasLayer = $VictoryScreen
@@ -28,54 +39,94 @@ func _ready() -> void:
 			boss.connect("boss_defeated", _on_boss_defeated)
 
 func _build_tilemap() -> void:
-	if not tile_map_layer or not tileset_texture:
+	if tileset_texture == null:
+		push_error("LevelController: tileset_texture kosong, tanah tidak akan muncul (%s)" % scene_file_path)
+		return
+	if tile_rows.is_empty():
+		push_error("LevelController: tile_rows kosong (%s)" % scene_file_path)
 		return
 
-	var ts := TileSet.new()
-	ts.tile_size = Vector2i(16, 16)
-	ts.add_physics_layer()
-	ts.set_physics_layer_collision_layer(0, 2)
-	ts.set_physics_layer_collision_mask(0, 0)
+	var body := StaticBody2D.new()
+	body.name = "TileCollision"
+	body.collision_layer = WALLS_LAYER
+	body.collision_mask = 0
+	add_child(body)
 
-	var atlas := TileSetAtlasSource.new()
-	atlas.texture = tileset_texture
-	atlas.texture_region_size = Vector2i(16, 16)
-	ts.add_source(atlas, 0)
+	_build_solid_collision(body)
+	_build_platform_collision(body)
+	queue_redraw()
+	print("LevelController: %d baris tile, %d collision shape (%s)" % [
+		tile_rows.size(), body.get_child_count(), scene_file_path])
 
-	var full_poly := PackedVector2Array([
-		Vector2(-8, -8), Vector2(8, -8), Vector2(8, 8), Vector2(-8, 8)
-	])
-	var plat_poly := PackedVector2Array([
-		Vector2(-8, -8), Vector2(8, -8), Vector2(8, -2), Vector2(-8, -2)
-	])
-
-	for coord: Vector2i in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(3, 0)]:
-		atlas.create_tile(coord)
-		var td: TileData = atlas.get_tile_data(coord, 0)
-		td.add_collision_polygon(0)
-		td.set_collision_polygon_points(0, 0, full_poly)
-
-	atlas.create_tile(Vector2i(2, 0))
-	var plat_td: TileData = atlas.get_tile_data(Vector2i(2, 0), 0)
-	plat_td.add_collision_polygon(0)
-	plat_td.set_collision_polygon_points(0, 0, plat_poly)
-	plat_td.set_collision_polygon_one_way(0, 0, true)
-
-	tile_map_layer.tile_set = ts
-
+func _draw() -> void:
+	if tileset_texture == null:
+		return
 	for y in range(tile_rows.size()):
 		var row: String = tile_rows[y]
 		for x in range(row.length()):
 			var ch: String = row[x]
-			match ch:
-				"#":
-					tile_map_layer.set_cell(Vector2i(x, y), 0, Vector2i(0, 0))
-				"=":
-					tile_map_layer.set_cell(Vector2i(x, y), 0, Vector2i(1, 0))
-				"-":
-					tile_map_layer.set_cell(Vector2i(x, y), 0, Vector2i(2, 0))
-				"B":
-					tile_map_layer.set_cell(Vector2i(x, y), 0, Vector2i(3, 0))
+			if not TILE_COLUMN.has(ch):
+				continue
+			var col: int = TILE_COLUMN[ch]
+			draw_texture_rect_region(
+				tileset_texture,
+				Rect2(x * TILE, y * TILE, TILE, TILE),
+				Rect2(col * TILE, 0, TILE, TILE))
+
+# Rentang kolom [mulai, akhir) berurutan pada satu baris yang karakternya ada di `chars`.
+func _runs_in_row(row: String, chars: String) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var start: int = -1
+	for x in range(row.length() + 1):
+		var hit: bool = x < row.length() and chars.contains(row[x])
+		if hit and start < 0:
+			start = x
+		elif not hit and start >= 0:
+			out.append(Vector2i(start, x))
+			start = -1
+	return out
+
+# Tile padat: gabungkan run yang sama persis pada baris-baris berurutan menjadi satu kotak
+# supaya tidak ada sambungan antar-kotak yang bisa menahan pemain.
+func _build_solid_collision(body: StaticBody2D) -> void:
+	var open: Dictionary = {}  # Vector2i(x0, x1) -> baris awal
+	for y in range(tile_rows.size() + 1):
+		var runs: Array[Vector2i] = []
+		if y < tile_rows.size():
+			runs = _runs_in_row(tile_rows[y], SOLID_CHARS)
+		for key in open.keys():
+			var run: Vector2i = key
+			if not runs.has(run):
+				var y0: int = open[key]
+				_add_box(body, run.x, y0, run.y, y, false)
+				open.erase(key)
+		for run in runs:
+			if not open.has(run):
+				open[run] = y
+
+# Platform tipis: one-way, tinggi 6 px di bagian atas tile.
+func _build_platform_collision(body: StaticBody2D) -> void:
+	for y in range(tile_rows.size()):
+		for run in _runs_in_row(tile_rows[y], PLATFORM_CHARS):
+			var shape := RectangleShape2D.new()
+			var w: float = float((run.y - run.x) * TILE)
+			shape.size = Vector2(w, PLATFORM_HEIGHT)
+			var cs := CollisionShape2D.new()
+			cs.shape = shape
+			cs.position = Vector2(run.x * TILE + w * 0.5, y * TILE + PLATFORM_HEIGHT * 0.5)
+			cs.one_way_collision = true
+			body.add_child(cs)
+
+func _add_box(body: StaticBody2D, x0: int, y0: int, x1: int, y1: int, one_way: bool) -> void:
+	var w: float = float((x1 - x0) * TILE)
+	var h: float = float((y1 - y0) * TILE)
+	var shape := RectangleShape2D.new()
+	shape.size = Vector2(w, h)
+	var cs := CollisionShape2D.new()
+	cs.shape = shape
+	cs.position = Vector2(x0 * TILE + w * 0.5, y0 * TILE + h * 0.5)
+	cs.one_way_collision = one_way
+	body.add_child(cs)
 
 func _on_player_died() -> void:
 	game_over_screen.call("show_game_over")

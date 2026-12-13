@@ -32,3 +32,12 @@ bila secret `EXTRACT_PAT` tidak ada, jadi workflow baru tidak pernah ter-commit.
 - release.yml: SDK diselaraskan ke android-35 / build-tools 35.
 - player.tscn: `load_steps` dikoreksi (16 -> 17).
 - .gitignore ditambahkan.
+
+## Build Report 25: dua perbaikan
+1. **Report 1,29 GB**: `build.yml` mengunduh Godot + export templates ke `$REPORT_DIR/godot`, folder yang
+   di-upload utuh sebagai artifact report. Sekarang diunduh ke `$RUNNER_TEMP/godot-download`, dan salinan
+   APK tidak lagi digandakan ke report (APK sudah di-upload sebagai `Embervale-Android-APK`).
+2. **Tanah tidak muncul, pemain jatuh terus sampai Game Over**: `level_controller.gd` tidak lagi memakai
+   API TileSet/TileData runtime. Visual tile digambar lewat `_draw()`, collision dibuat dari
+   `StaticBody2D` + `RectangleShape2D` (layer 2 "walls"; platform `-` one-way setinggi 6 px).
+   Jika tileset_texture kosong, sekarang ada `push_error` yang terlihat di logcat.
