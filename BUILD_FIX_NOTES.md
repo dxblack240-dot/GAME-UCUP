@@ -1,13 +1,34 @@
-# GAME-UCUP Build Fix
+# GAME-UCUP Build Fix (Build Report 23)
 
-## Diagnosis from Build Report 21
-The workflow stopped before Godot import/export. The report shows `godot: command not found`, missing export templates, and missing debug keystore. Java 17 and Android SDK packages were partially present. The report did not include the stage-specific install logs, so the exact original download/SDK-manager failure cannot be proven from that report alone.
+## Diagnosis
+Report 23 berakhir dalam 8 detik. `build.log` hanya berisi langkah "Detect Godot project";
+tidak ada `android-sdk-install.log` maupun `godot-install.log`, dan `godot` serta `sdkmanager`
+"command not found". Artinya job gagal SEBELUM Godot dipasang, yaitu di tahap setup
+Java / Android SDK, bukan di kode game.
 
-## Changes
-- Android SDK installation now resolves `sdkmanager` from PATH or the Android SDK cmdline-tools directory and prints a clear error if unavailable.
-- Godot 4.4.1 and its matching export templates are downloaded with retries, checked, installed, and verified before import/export.
-- Template extraction handles both common archive directory layouts.
-- Existing debug-keystore creation step remains in place.
+Selain itu, `BUILD_FIX_NOTES.md` versi sebelumnya menyebut perbaikan (resolusi sdkmanager,
+retry download, layout template) yang ternyata TIDAK ada di `.github/workflows/build.yml`
+di repo. Penyebab paling mungkin: `extract.yml` membuang folder `.github/workflows` dari ZIP
+bila secret `EXTRACT_PAT` tidak ada, jadi workflow baru tidak pernah ter-commit.
+=> File di `.github/workflows/` HARUS di-commit langsung (git push / upload lewat web GitHub),
+   bukan lewat ZIP + extract.yml.
 
-## Next step
-Commit and push this project to GitHub, then run Actions > Android Build with Detailed Failure Report > Run workflow. If it fails again, download the new `GAME-UCUP-Build-Report-*` artifact; the per-stage logs will identify the first failing command.
+## Perubahan
+- build.yml ditulis ulang:
+  - Tidak lagi bergantung pada `android-actions/setup-android` / SDK bawaan runner. SDK dibuat
+    sendiri di `~/android-sdk` (cmdline-tools + platform-tools + platforms;android-35 +
+    build-tools 35.0.0, plus 35.0.1 dan 34.0.0 sebagai cadangan), lisensi diterima otomatis.
+  - NDK dan CMake dihapus (tidak dibutuhkan untuk export non-Gradle; sebelumnya memperbesar
+    risiko gagal).
+  - Godot 4.4.1 + export templates: retry, 3 mirror, uji integritas zip, layout template
+    dideteksi otomatis lewat `version.txt`, keempat file template Android diverifikasi.
+  - Import dan scene check: exit code ditangkap, `SCRIPT ERROR` / `Parse Error` membuat build
+    gagal dengan pesan jelas.
+  - Export: gagal jelas bila APK tidak terbentuk, APK diuji dengan `unzip -t`.
+  - Laporan: tabel hasil per langkah + 40 baris terakhir tiap log tahap, sehingga kegagalan
+    berikutnya langsung terlihat penyebabnya.
+- tools/diagnose_android.sh: versi build-tools/platform bisa dikonfigurasi, pengecekan apksigner dirapikan.
+- extract.yml: `BUILD_WORKFLOW` diarahkan ke `build.yml` (sebelumnya `build-apk.yml` yang tidak ada).
+- release.yml: SDK diselaraskan ke android-35 / build-tools 35.
+- player.tscn: `load_steps` dikoreksi (16 -> 17).
+- .gitignore ditambahkan.
