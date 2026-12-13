@@ -9,7 +9,7 @@ GODOT="${GODOT:-godot}"
 : "${JAVA_HOME:?Set JAVA_HOME ke JDK 17}"
 command -v "$GODOT" >/dev/null || { echo "Godot tidak ditemukan. Set GODOT=/path/ke/godot"; exit 1; }
 [ -d "$ANDROID_SDK_ROOT/platform-tools" ] || { echo "platform-tools tidak ada di $ANDROID_SDK_ROOT"; exit 1; }
-[ -d "$ANDROID_SDK_ROOT/build-tools" ] || { echo "build-tools tidak ada di $ANDROID_SDK_ROOT (sdkmanager 'build-tools;34.0.0')"; exit 1; }
+[ -d "$ANDROID_SDK_ROOT/build-tools" ] || { echo "build-tools tidak ada di $ANDROID_SDK_ROOT (sdkmanager 'build-tools;35.0.0')"; exit 1; }
 [ -d "$ANDROID_SDK_ROOT/cmdline-tools" ] || { echo "cmdline-tools tidak ada di $ANDROID_SDK_ROOT (sdkmanager 'cmdline-tools;latest')"; exit 1; }
 
 # Debug keystore (dibuat otomatis jika belum ada)

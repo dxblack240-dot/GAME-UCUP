@@ -37,7 +37,7 @@ Atau salin file `Embervale.apk` ke HP Android dan instal melalui File Manager (a
 Error ini muncul jika lingkungan build belum lengkap (bukan karena isi proyek). Periksa:
 1. **Export templates** versi sama dengan Godot (mis. 4.4.1) terpasang.
 2. **Android SDK Path** & **Java SDK Path** (JDK 17) terisi di Editor Settings > Export > Android.
-3. SDK memiliki `platform-tools`, `build-tools;34.0.0`, `cmdline-tools;latest`, `platforms;android-34`, dan CMake/NDK tidak wajib untuk build non-gradle.
+3. SDK memiliki `platform-tools`, `build-tools;35.0.0`, `cmdline-tools;latest`, `platforms;android-35`, dan CMake/NDK tidak wajib untuk build non-gradle.
 4. **Debug keystore** valid (`package/signed=true` membutuhkannya).
 
 Cara otomatis: `ANDROID_SDK_ROOT=... JAVA_HOME=... GODOT=/path/godot ./tools/build_android.sh`

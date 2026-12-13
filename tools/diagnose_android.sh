@@ -20,10 +20,10 @@ else
 fi
 
 [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -d "$ANDROID_SDK_ROOT" ] && good "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" || bad "ANDROID_SDK_ROOT belum diset/valid"
-for d in platform-tools build-tools cmdline-tools platforms; do
+for d in platform-tools build-tools/35.0.0 cmdline-tools/latest platforms/android-35; do
   [ -d "${ANDROID_SDK_ROOT:-/nonexistent}/$d" ] && good "SDK/$d" || bad "SDK/$d tidak ada"
 done
-[ -x "${ANDROID_SDK_ROOT:-/x}/cmdline-tools/latest/bin/apksigner" ] || ls "${ANDROID_SDK_ROOT:-/x}"/build-tools/*/apksigner >/dev/null 2>&1 && good "apksigner" || bad "apksigner tidak ada (sdkmanager 'build-tools;34.0.0')"
+[ -x "${ANDROID_SDK_ROOT:-/x}/cmdline-tools/latest/bin/apksigner" ] || ls "${ANDROID_SDK_ROOT:-/x}"/build-tools/*/apksigner >/dev/null 2>&1 && good "apksigner" || bad "apksigner tidak ada (sdkmanager 'build-tools;35.0.0')"
 [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/keytool" ] && good "JAVA_HOME=$JAVA_HOME" || bad "JAVA_HOME belum diset ke JDK 17"
 "${JAVA_HOME:-/x}/bin/java" -version 2>&1 | grep -q 'version "17' && good "JDK 17" || bad "JDK harus versi 17"
 KS="${GODOT_ANDROID_KEYSTORE_DEBUG_PATH:-$HOME/.android/debug.keystore}"
