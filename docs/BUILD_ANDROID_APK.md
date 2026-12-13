@@ -32,3 +32,13 @@ godot --headless --path . --export-debug "Android" build/android/Embervale.apk
 adb install -r build/android/Embervale.apk
 ```
 Atau salin file `Embervale.apk` ke HP Android dan instal melalui File Manager (aktifkan *Install unknown apps*).
+
+## Troubleshooting: `Cannot export project with preset "Android" due to configuration errors`
+Error ini muncul jika lingkungan build belum lengkap (bukan karena isi proyek). Periksa:
+1. **Export templates** versi sama dengan Godot (mis. 4.4.1) terpasang.
+2. **Android SDK Path** & **Java SDK Path** (JDK 17) terisi di Editor Settings > Export > Android.
+3. SDK memiliki `platform-tools`, `build-tools;34.0.0`, `cmdline-tools;latest`, `platforms;android-34`, dan CMake/NDK tidak wajib untuk build non-gradle.
+4. **Debug keystore** valid (`package/signed=true` membutuhkannya).
+
+Cara otomatis: `ANDROID_SDK_ROOT=... JAVA_HOME=... GODOT=/path/godot ./tools/build_android.sh`
+Jika masih gagal, jalankan export dengan `--verbose` dan kirim baris setelah "configuration errors:" (daftarnya kosong di log sebelumnya).
