@@ -41,4 +41,4 @@ Error ini muncul jika lingkungan build belum lengkap (bukan karena isi proyek). 
 4. **Debug keystore** valid (`package/signed=true` membutuhkannya).
 
 Cara otomatis: `ANDROID_SDK_ROOT=... JAVA_HOME=... GODOT=/path/godot ./tools/build_android.sh`
-Jika masih gagal, jalankan export dengan `--verbose` dan kirim baris setelah "configuration errors:" (daftarnya kosong di log sebelumnya).
+Jika Godot mencetak daftar error kosong, jalankan `./tools/diagnose_android.sh` untuk melihat prasyarat mana yang kurang (paling sering: export templates belum terpasang di `~/.local/share/godot/export_templates/<versi>/`).

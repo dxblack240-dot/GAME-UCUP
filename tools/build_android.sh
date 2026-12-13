@@ -23,6 +23,10 @@ export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$KS"
 export GODOT_ANDROID_KEYSTORE_DEBUG_USER="${GODOT_ANDROID_KEYSTORE_DEBUG_USER:-androiddebugkey}"
 export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD="${GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD:-android}"
 
+# Debug keystore sudah siap; jalankan diagnosis prasyarat
+export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$KS"
+"$(dirname "$0")/diagnose_android.sh"
+
 # Buat editor settings jika belum ada, lalu isi path SDK/JDK
 "$GODOT" --headless --path . --editor --quit >/dev/null 2>&1 || true
 CFG="$(ls "${XDG_CONFIG_HOME:-$HOME/.config}"/godot/editor_settings-4*.tres "$HOME/Library/Application Support/Godot/editor_settings-4"*.tres 2>/dev/null | head -n1 || true)"
@@ -36,5 +40,6 @@ fi
 
 "$GODOT" --headless --path . --import
 mkdir -p build/android
+"$ANDROID_SDK_ROOT/platform-tools/adb" start-server >/dev/null 2>&1 || true
 "$GODOT" --headless --path . --export-debug "Android" build/android/Embervale.apk
 echo "Selesai: build/android/Embervale.apk"
