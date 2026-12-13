@@ -1,7 +1,16 @@
-name: Build Android APK
+name: Android Build with Detailed Failure Report
+
 on:
   push:
+    branches: ["**"]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   GODOT_VERSION: "4.4.1"
@@ -9,44 +18,113 @@ env:
   ANDROID_PLATFORM: "android-35"
   ANDROID_NDK: "28.1.13356709"
   ANDROID_CMAKE: "3.10.2.4988404"
+  APK_NAME: "Embervale.apk"
 
 jobs:
   build:
+    name: Build Android APK + diagnostics
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Cari folder proyek Godot
+      - name: Initialize diagnostic folder
         run: |
-          P=$(dirname "$(find . -name project.godot -not -path './.git/*' | head -n1)")
-          echo "PROJECT_DIR=$P" >> "$GITHUB_ENV"; echo "Proyek: $P"
+          mkdir -p "$RUNNER_TEMP/game-build-report/logs"
+          echo "REPORT_DIR=$RUNNER_TEMP/game-build-report" >> "$GITHUB_ENV"
+          echo "BUILD_LOG=$RUNNER_TEMP/game-build-report/logs/build.log" >> "$GITHUB_ENV"
+          echo "BUILD_STARTED_AT=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_ENV"
+          echo "Build started: $(date -u)" | tee "$RUNNER_TEMP/game-build-report/logs/build.log"
 
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: "17" }
-
-      - name: Setup Android SDK (paket lengkap untuk Godot 4.4)
-        uses: android-actions/setup-android@v3
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
-          packages: "platform-tools build-tools;${{ env.ANDROID_BUILD_TOOLS }} platforms;${{ env.ANDROID_PLATFORM }} cmdline-tools;latest cmake;${{ env.ANDROID_CMAKE }} ndk;${{ env.ANDROID_NDK }}"
+          fetch-depth: 0
 
-      - name: Install Godot + export templates
+      - name: Detect Godot project
+        id: project
         run: |
-          B=https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable
-          curl -fsSL -o godot.zip  "$B/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
-          curl -fsSL -o tpl.tpz    "$B/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
-          unzip -q godot.zip && sudo mv Godot_v${GODOT_VERSION}-stable_linux.x86_64 /usr/local/bin/godot
-          T="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
-          mkdir -p "$T" tpl && unzip -q tpl.tpz -d tpl && cp -r tpl/templates/* "$T/"
-          ls "$T" | grep -E 'android|version.txt'
-          cat "$T/version.txt"
+          set -Eeuo pipefail
+          mapfile -t PROJECT_FILES < <(find . -name project.godot -not -path './.git/*' -print | sort)
+          if (( ${#PROJECT_FILES[@]} == 0 )); then
+            echo "::error::File project.godot tidak ditemukan. Pastikan isi proyek berada di repository."
+            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
+            echo "project_found=false" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          PROJECT_FILE="${PROJECT_FILES[0]}"
+          PROJECT_DIR="$(dirname "$PROJECT_FILE")"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "project_found=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "Project file: $PROJECT_FILE"
+            echo "Project directory: $PROJECT_DIR"
+            echo "All project.godot files:"
+            printf '%s\n' "${PROJECT_FILES[@]}"
+          } | tee -a "$BUILD_LOG"
 
-      - name: Debug keystore + editor settings
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK packages
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
         run: |
-          KS="$HOME/.android/debug.keystore"; mkdir -p "$(dirname "$KS")"
-          [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -alias androiddebugkey \
-            -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          mkdir -p "$HOME/.config/godot"
+          set -Eeuo pipefail
+          {
+            echo "Installing Android SDK components..."
+            sdkmanager "platform-tools" \
+              "build-tools;${ANDROID_BUILD_TOOLS}" \
+              "platforms;${ANDROID_PLATFORM}" \
+              "cmdline-tools;latest" \
+              "cmake;${ANDROID_CMAKE}" \
+              "ndk;${ANDROID_NDK}"
+            yes | sdkmanager --licenses >/dev/null || true
+            sdkmanager --list_installed
+          } 2>&1 | tee "$REPORT_DIR/logs/android-sdk-install.log" | tee -a "$BUILD_LOG"
+
+      - name: Install Godot and matching export templates
+        run: |
+          set -Eeuo pipefail
+          BASE="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
+          mkdir -p "$REPORT_DIR/godot" "$RUNNER_TEMP/godot-templates"
+          {
+            curl --fail --show-error --location --retry 3 \
+              "$BASE/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" \
+              -o "$REPORT_DIR/godot/godot.zip"
+            curl --fail --show-error --location --retry 3 \
+              "$BASE/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" \
+              -o "$REPORT_DIR/godot/templates.tpz"
+            unzip -q "$REPORT_DIR/godot/godot.zip" -d "$REPORT_DIR/godot"
+            sudo install -m 0755 \
+              "$REPORT_DIR/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" \
+              /usr/local/bin/godot
+            TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+            mkdir -p "$TEMPLATE_DIR"
+            unzip -q "$REPORT_DIR/godot/templates.tpz" -d "$RUNNER_TEMP/godot-templates"
+            cp -a "$RUNNER_TEMP/godot-templates/templates/." "$TEMPLATE_DIR/"
+            godot --version
+            echo "Installed export templates:"
+            find "$TEMPLATE_DIR" -maxdepth 1 -type f -printf '%f\n' | sort
+          } 2>&1 | tee "$REPORT_DIR/logs/godot-install.log" | tee -a "$BUILD_LOG"
+
+      - name: Configure Android debug keystore and Godot settings
+        run: |
+          set -Eeuo pipefail
+          KS="$HOME/.android/debug.keystore"
+          mkdir -p "$(dirname "$KS")" "$HOME/.config/godot"
+          if [[ ! -f "$KS" ]]; then
+            keytool -genkeypair -keystore "$KS" -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA \
+              -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
           cat > "$HOME/.config/godot/editor_settings-4.4.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
 
@@ -57,32 +135,165 @@ jobs:
           export/android/debug_keystore_user = "androiddebugkey"
           export/android/debug_keystore_pass = "android"
           EOF
-          sed -i 's/^          //' "$HOME/.config/godot/editor_settings-4.4.tres"
-          cat "$HOME/.config/godot/editor_settings-4.4.tres"
+          {
+            echo "JAVA_HOME=$JAVA_HOME"
+            java -version
+            echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+            echo "Debug keystore: $KS"
+            keytool -list -keystore "$KS" -storepass android
+          } 2>&1 | tee "$REPORT_DIR/logs/android-config.log" | tee -a "$BUILD_LOG"
 
-      - name: Preflight
+      - name: Android environment preflight
         run: |
+          set -Eeuo pipefail
+          cd "$PROJECT_DIR"
           export GODOT=godot
-          bash "$PROJECT_DIR/tools/diagnose_android.sh"
+          bash tools/diagnose_android.sh
+        # Keep this step fail-fast: its error is part of the build result.
+        continue-on-error: false
 
-      - name: Import aset
-        run: cd "$PROJECT_DIR" && godot --headless --import
-
-      - name: Cek scene (headless test)
-        run: cd "$PROJECT_DIR" && godot --headless --script res://tests/run_headless_checks.gd
-
-      - name: Export APK (debug)
+      - name: Import project assets
         run: |
-          set -o pipefail
-          cd "$PROJECT_DIR"; mkdir -p build/android
-          "$ANDROID_SDK_ROOT/platform-tools/adb" start-server || true
-          godot --headless --verbose --export-debug "Android" build/android/Embervale.apk 2>&1 | tee ../export-verbose.log
+          set -Eeuo pipefail
+          cd "$PROJECT_DIR"
+          godot --headless --path . --editor --import --verbose \
+            2>&1 | tee "$REPORT_DIR/logs/import.log" | tee -a "$BUILD_LOG"
 
-      - uses: actions/upload-artifact@v4
+      - name: Run headless scene checks
+        run: |
+          set -Eeuo pipefail
+          cd "$PROJECT_DIR"
+          godot --headless --path . --verbose \
+            --script res://tests/run_headless_checks.gd \
+            2>&1 | tee "$REPORT_DIR/logs/scene-tests.log" | tee -a "$BUILD_LOG"
+
+      - name: Export Android debug APK
+        id: export
+        run: |
+          set -Eeuo pipefail
+          cd "$PROJECT_DIR"
+          mkdir -p build/android
+          godot --headless --path . --verbose \
+            --export-debug "Android" "build/android/${APK_NAME}" \
+            2>&1 | tee "$REPORT_DIR/logs/export.log" | tee -a "$BUILD_LOG"
+          test -s "build/android/${APK_NAME}"
+          cp "build/android/${APK_NAME}" "$REPORT_DIR/${APK_NAME}"
+          sha256sum "$REPORT_DIR/${APK_NAME}" | tee "$REPORT_DIR/logs/apk-sha256.txt"
+          ls -lh "$REPORT_DIR/${APK_NAME}"
+
+      - name: Upload APK artifact
         if: success()
-        with: { name: Embervale-apk, path: "${{ env.PROJECT_DIR }}/build/android/Embervale.apk" }
+        uses: actions/upload-artifact@v4
+        with:
+          name: Embervale-Android-APK
+          path: ${{ env.PROJECT_DIR }}/build/android/Embervale.apk
+          if-no-files-found: error
+          retention-days: 14
 
-      - uses: actions/upload-artifact@v4
+      - name: Collect detailed build failure report
         if: always()
-        with: { name: build-logs, path: "export-verbose.log" }
-        
+        env:
+          JOB_STATUS: ${{ job.status }}
+          PROJECT_FOUND: ${{ steps.project.outputs.project_found }}
+          EXPORT_OUTCOME: ${{ steps.export.outcome }}
+        run: |
+          set +e
+          mkdir -p "$REPORT_DIR/logs"
+          REPORT="$REPORT_DIR/BUILD_REPORT.md"
+          {
+            echo "# GAME-UCUP Android Build Report"
+            echo
+            echo "- **Workflow:** $GITHUB_WORKFLOW"
+            echo "- **Run:** $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "- **Branch/ref:** $GITHUB_REF"
+            echo "- **Commit:** $GITHUB_SHA"
+            echo "- **Started (UTC):** ${BUILD_STARTED_AT:-unknown}"
+            echo "- **Finished (UTC):** $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+            echo "- **Job status:** $JOB_STATUS"
+            echo "- **Project found:** ${PROJECT_FOUND:-unknown}"
+            echo "- **Project directory:** ${PROJECT_DIR:-unknown}"
+            echo "- **Export step outcome:** ${EXPORT_OUTCOME:-not-run}"
+            echo
+            echo "## Environment"
+            echo '```text'
+            echo "Runner: $RUNNER_OS / $RUNNER_ARCH"
+            echo "Godot requested: $GODOT_VERSION"
+            command -v godot >/dev/null 2>&1 && godot --version 2>&1 || echo "Godot executable unavailable"
+            java -version 2>&1
+            echo "JAVA_HOME=${JAVA_HOME:-unset}"
+            echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
+            echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-unset}"
+            echo '```'
+            echo
+            echo "## Failure clues"
+            echo '```text'
+            if [[ -f "$BUILD_LOG" ]]; then
+              grep -Ein -C 3 'error|failed|failure|exception|cannot|could not|not found|invalid|missing|warning' "$BUILD_LOG" | tail -n 250
+              if ! grep -Eiq 'error|failed|failure|exception|cannot|could not|not found|invalid|missing' "$BUILD_LOG"; then
+                echo "No common error keyword found in the combined log. Inspect individual logs."
+              fi
+            else
+              echo "Combined build log was not created. A failure may have occurred during initialization."
+            fi
+            echo '```'
+            echo
+            echo "## Project and export configuration"
+            if [[ -n "${PROJECT_DIR:-}" && -d "$PROJECT_DIR" ]]; then
+              echo '```text'
+              find "$PROJECT_DIR" -maxdepth 3 \( -name project.godot -o -name export_presets.cfg -o -name '*.gd' -o -name '*.tscn' \) -type f | sort | head -n 300
+              echo '```'
+              if [[ -f "$PROJECT_DIR/export_presets.cfg" ]]; then
+                echo "### export_presets.cfg"
+                echo '```ini'
+                sed -n '1,240p' "$PROJECT_DIR/export_presets.cfg"
+                echo '```'
+              fi
+            else
+              echo "Project directory unavailable; project inspection skipped."
+            fi
+            echo
+            echo "## Log files"
+            find "$REPORT_DIR/logs" -maxdepth 1 -type f -printf '- %f (%s bytes)\n' | sort
+            echo
+            echo "## How to use this report"
+            echo "1. Open the log matching the failed stage (import, scene-tests, export, SDK install, or Godot install)."
+            echo "2. Find the first meaningful ERROR; later errors may be consequences."
+            echo "3. Check the surrounding lines for the resource path, scene, script, or missing SDK component."
+          } > "$REPORT"
+
+          # Capture available tool versions and project diagnostics even after a failed step.
+          {
+            echo "===== Git status ====="
+            git status --short --branch 2>&1
+            echo "===== Godot version ====="
+            godot --version 2>&1 || true
+            echo "===== Android SDK packages ====="
+            sdkmanager --list_installed 2>&1 | tail -n 160 || true
+            echo "===== Export templates ====="
+            find "$HOME/.local/share/godot/export_templates" -maxdepth 3 -type f -printf '%p (%s bytes)\n' 2>&1 | sort | head -n 200
+            echo "===== Godot diagnose_android.sh ====="
+            if [[ -n "${PROJECT_DIR:-}" && -f "$PROJECT_DIR/tools/diagnose_android.sh" ]]; then
+              (cd "$PROJECT_DIR" && GODOT=godot bash tools/diagnose_android.sh) 2>&1 || true
+            else
+              echo "diagnose_android.sh unavailable"
+            fi
+            echo "===== APK output ====="
+            if [[ -n "${PROJECT_DIR:-}" ]]; then
+              find "$PROJECT_DIR/build" -maxdepth 4 -type f -printf '%p (%s bytes)\n' 2>&1 | sort
+            fi
+          } > "$REPORT_DIR/logs/post-build-diagnostics.log" 2>&1
+
+          # Keep a copy of the combined log in the report bundle.
+          [[ -f "$BUILD_LOG" ]] && cp "$BUILD_LOG" "$REPORT_DIR/logs/combined-build.log"
+          echo "## Build report" >> "$GITHUB_STEP_SUMMARY"
+          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build report and all logs (even on failure)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: GAME-UCUP-Build-Report-${{ github.run_number }}
+          path: ${{ runner.temp }}/game-build-report/
+          if-no-files-found: warn
+          retention-days: 30
+          
