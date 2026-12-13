@@ -1,9 +1,14 @@
 name: Extract ZIP lalu hapus
 
+# Generik: nama ZIP bebas, lokasi bebas, ZIP boleh diganti kapan saja.
+# YAML ini tidak perlu diubah saat ZIP diganti.
 on:
   push:
     paths:
-      - "**.zip"
+      - "*.zip"
+      - "**/*.zip"
+      - "*.ZIP"
+      - "**/*.ZIP"
   workflow_dispatch:
 
 permissions:
@@ -15,8 +20,13 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Set "true" kalau setelah ekstrak mau langsung menjalankan workflow build-apk.yml
+  # "true" = setelah ekstrak sukses, jalankan build-apk.yml otomatis
   TRIGGER_BUILD: "true"
+  # Nama file workflow build yang mau dipicu
+  BUILD_WORKFLOW: "build-apk.yml"
+  # Ada secret EXTRACT_PAT (token dengan izin "workflow")? Kalau ya, file di
+  # .github/workflows di dalam ZIP ikut diekstrak. Kalau tidak, dilewati.
+  HAS_PAT: ${{ secrets.EXTRACT_PAT != '' }}
 
 jobs:
   extract:
@@ -26,17 +36,19 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.EXTRACT_PAT || github.token }}
 
       - name: Cari file ZIP
         id: find
         run: |
           find . -type f -iname '*.zip' \
             -not -path './.git/*' -not -path './.github/*' \
-            | sort > zips.txt
-          COUNT=$(wc -l < zips.txt)
+            | sort > "$RUNNER_TEMP/zips.txt"
+          COUNT=$(wc -l < "$RUNNER_TEMP/zips.txt")
           echo "count=$COUNT" >> "$GITHUB_OUTPUT"
           echo "Ditemukan $COUNT file ZIP:"
-          cat zips.txt
+          cat "$RUNNER_TEMP/zips.txt"
 
       - name: Ekstrak dan hapus ZIP
         if: steps.find.outputs.count != '0'
@@ -49,33 +61,50 @@ jobs:
             echo "|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
 
+          SKIPPED_NOTE=""
+
           while IFS= read -r z; do
             DIR=$(dirname "$z")
-            if unzip -tq "$z" > /dev/null 2>&1; then
-              TMP=$(mktemp -d)
-              unzip -o -q "$z" -d "$TMP" || [ $? -eq 1 ]
-              rm -rf "$TMP/__MACOSX"
-              find "$TMP" -name .DS_Store -delete
 
-              # Kalau isi ZIP dibungkus satu folder (mis. embervale_godot/),
-              # ambil isinya langsung supaya assets, docs, scenes, dst. ada di folder tujuan.
-              SRC="$TMP"
-              if [ "$(find "$TMP" -mindepth 1 -maxdepth 1 | wc -l)" -eq 1 ] \
-                 && [ -d "$(find "$TMP" -mindepth 1 -maxdepth 1)" ]; then
-                SRC=$(find "$TMP" -mindepth 1 -maxdepth 1)
-              fi
-
-              cp -a "$SRC"/. "$DIR"/
-              rm -rf "$TMP"
-              git rm -q -f "$z"
-              echo "| \`$z\` | ✅ isinya diekstrak langsung ke \`$DIR/\` dan ZIP dihapus |" >> "$GITHUB_STEP_SUMMARY"
-            else
+            # ZIP rusak: jangan hapus, hentikan job
+            if ! unzip -tq "$z" > /dev/null 2>&1; then
               echo "| \`$z\` | ❌ ZIP rusak, tidak dihapus |" >> "$GITHUB_STEP_SUMMARY"
               echo "::error file=$z::ZIP rusak atau tidak bisa dibaca"
               exit 1
             fi
-          done < zips.txt
-          rm -f zips.txt
+
+            TMP=$(mktemp -d)
+            unzip -o -q "$z" -d "$TMP" || [ $? -eq 1 ]
+            rm -rf "$TMP/__MACOSX"
+            find "$TMP" -name .DS_Store -delete
+
+            # Satu folder pembungkus (apa pun namanya)? Ambil isinya langsung.
+            SRC="$TMP"
+            if [ "$(find "$TMP" -mindepth 1 -maxdepth 1 | wc -l)" -eq 1 ] \
+               && [ -d "$(find "$TMP" -mindepth 1 -maxdepth 1)" ]; then
+              SRC=$(find "$TMP" -mindepth 1 -maxdepth 1)
+            fi
+
+            # GITHUB_TOKEN tidak boleh push file workflow, jadi dilewati
+            # kecuali ada secret EXTRACT_PAT.
+            if [ "$HAS_PAT" != "true" ] && [ -d "$SRC/.github/workflows" ]; then
+              rm -rf "$SRC/.github/workflows"
+              rmdir "$SRC/.github" 2>/dev/null || true
+              SKIPPED_NOTE="$SKIPPED_NOTE\`$z\` berisi .github/workflows, dilewati (tidak ada secret EXTRACT_PAT). "
+            fi
+
+            cp -a "$SRC"/. "$DIR"/
+            rm -rf "$TMP"
+            git rm -q -f "$z"
+            echo "| \`$z\` | ✅ diekstrak ke \`$DIR/\` dan ZIP dihapus |" >> "$GITHUB_STEP_SUMMARY"
+          done < "$RUNNER_TEMP/zips.txt"
+
+          if [ -n "$SKIPPED_NOTE" ]; then
+            {
+              echo
+              echo "> ⚠️ $SKIPPED_NOTE"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Commit dan push hasil
         if: steps.find.outputs.count != '0'
@@ -96,5 +125,5 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run build-apk.yml --ref "${GITHUB_REF_NAME}"
+        run: gh workflow run "$BUILD_WORKFLOW" --ref "${GITHUB_REF_NAME}"
         
