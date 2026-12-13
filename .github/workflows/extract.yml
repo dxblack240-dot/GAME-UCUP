@@ -1,0 +1,52 @@
+name: Extract Godot Project
+
+on:
+  workflow_dispatch:
+    inputs:
+      zip_path:
+        description: "Path to the Godot project ZIP archive"
+        required: true
+        default: "Embervale_Godot4_Project.zip"
+  push:
+    paths:
+      - "*.zip"
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract project archive
+        env:
+          ZIP_PATH: ${{ github.event.inputs.zip_path || 'Embervale_Godot4_Project.zip' }}
+        run: |
+          if [ ! -f "$ZIP_PATH" ]; then
+            echo "Archive not found: $ZIP_PATH"
+            exit 1
+          fi
+          mkdir -p _extracted
+          unzip -q -o "$ZIP_PATH" -d _extracted
+          if [ -d "_extracted/embervale_godot" ]; then
+            cp -a _extracted/embervale_godot/. .
+          else
+            cp -a _extracted/. .
+          fi
+          rm -rf _extracted
+          test -f project.godot
+
+      - name: Commit extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "chore: extract Godot project files from archive"
+            git push
+          fi
