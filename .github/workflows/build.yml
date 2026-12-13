@@ -1,0 +1,202 @@
+name: Build Android APK
+
+# Dijalankan manual (Actions > Build Android APK > Run workflow)
+# atau otomatis oleh extract.yml setelah ZIP diekstrak.
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: "Jenis build (release butuh secret keystore, kalau tidak ada otomatis debug)"
+        type: choice
+        options: [debug, release]
+        default: debug
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: "4.4.1"
+  GODOT_TAG: "4.4.1-stable"
+  ANDROID_PLATFORM: "android-35"
+  ANDROID_BUILD_TOOLS: "35.0.0"
+  CMDLINE_TOOLS_ZIP: "commandlinetools-linux-11076708_latest.zip"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cek proyek Godot
+        run: |
+          test -f project.godot || { echo "::error::project.godot tidak ada di root repo. Jalankan extract.yml dulu."; exit 1; }
+          test -f export_presets.cfg || { echo "::error::export_presets.cfg tidak ada."; exit 1; }
+          grep -q 'name="Android"' export_presets.cfg || { echo "::error::Preset 'Android' tidak ditemukan."; exit 1; }
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Pasang Android SDK
+        run: |
+          set +o pipefail
+          SDK="$HOME/android-sdk"
+          mkdir -p "$SDK/cmdline-tools" "$RUNNER_TEMP/dl"
+          for i in 1 2 3 4; do
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/dl/cmdline.zip" \
+              "https://dl.google.com/android/repository/${CMDLINE_TOOLS_ZIP}" && break
+            echo "Unduh cmdline-tools gagal (percobaan $i), ulangi..."; sleep $((i*5))
+          done
+          unzip -q "$RUNNER_TEMP/dl/cmdline.zip" -d "$RUNNER_TEMP/dl/ct"
+          rm -rf "$SDK/cmdline-tools/latest"
+          mv "$RUNNER_TEMP/dl/ct/cmdline-tools" "$SDK/cmdline-tools/latest"
+          SDKM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
+          "$SDKM" --sdk_root="$SDK" "platform-tools" "platforms;${ANDROID_PLATFORM}" "build-tools;${ANDROID_BUILD_TOOLS}"
+          test -d "$SDK/platform-tools" || { echo "::error::platform-tools gagal terpasang"; exit 1; }
+          test -d "$SDK/platforms/${ANDROID_PLATFORM}" || { echo "::error::platform ${ANDROID_PLATFORM} gagal terpasang"; exit 1; }
+          test -d "$SDK/build-tools/${ANDROID_BUILD_TOOLS}" || { echo "::error::build-tools ${ANDROID_BUILD_TOOLS} gagal terpasang"; exit 1; }
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Pasang Godot + export templates
+        run: |
+          dl() { # dl OUT URL1 URL2 ...
+            out="$1"; shift
+            for url in "$@"; do
+              for i in 1 2 3; do
+                echo "Unduh $url (percobaan $i)"
+                if curl -fSL --retry 3 -o "$out" "$url" && unzip -tq "$out" >/dev/null 2>&1; then return 0; fi
+                sleep $((i*5))
+              done
+            done
+            return 1
+          }
+          D="$RUNNER_TEMP/godot-download"; mkdir -p "$D"
+          GH="https://github.com/godotengine/godot/releases/download/${GODOT_TAG}"
+          TUX="https://downloads.tuxfamily.org/godotengine/${GODOT_VERSION}"
+
+          dl "$D/godot.zip" \
+            "$GH/Godot_v${GODOT_TAG}_linux.x86_64.zip" \
+            "$TUX/Godot_v${GODOT_TAG}_linux.x86_64.zip" \
+            || { echo "::error::Gagal mengunduh Godot"; exit 1; }
+          dl "$D/templates.tpz" \
+            "$GH/Godot_v${GODOT_TAG}_export_templates.tpz" \
+            "$TUX/Godot_v${GODOT_TAG}_export_templates.tpz" \
+            || { echo "::error::Gagal mengunduh export templates"; exit 1; }
+
+          mkdir -p "$HOME/godot-bin" && unzip -q -o "$D/godot.zip" -d "$HOME/godot-bin"
+          GBIN="$(find "$HOME/godot-bin" -type f -name 'Godot_v*linux.x86_64' | head -n1)"
+          test -n "$GBIN" || { echo "::error::Binary Godot tidak ditemukan"; exit 1; }
+          chmod +x "$GBIN"; ln -sf "$GBIN" "$HOME/godot-bin/godot"
+          echo "$HOME/godot-bin" >> "$GITHUB_PATH"
+
+          T="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$T" "$D/tpl"
+          unzip -q -o "$D/templates.tpz" -d "$D/tpl"
+          cp -r "$D/tpl/templates/." "$T/"
+          for f in android_debug.apk android_release.apk android_source.zip version.txt; do
+            test -f "$T/$f" || { echo "::error::Template $f tidak ada di $T"; ls -la "$T"; exit 1; }
+          done
+          echo "Template terpasang: $(cat "$T/version.txt")"
+          "$HOME/godot-bin/godot" --version
+
+      - name: Siapkan keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_USER: ${{ secrets.ANDROID_KEYSTORE_USER }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          WANT: ${{ github.event.inputs.build_type }}
+        run: |
+          mkdir -p "$HOME/.android"
+          keytool -genkeypair -keystore "$HOME/.android/debug.keystore" \
+            -storepass android -alias androiddebugkey -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US" >/dev/null
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
+          MODE=debug
+          if [ "$WANT" = "release" ]; then
+            if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_USER" ] && [ -n "$KEYSTORE_PASS" ]; then
+              echo "$KEYSTORE_B64" | base64 -d > "$HOME/.android/release.keystore"
+              echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$HOME/.android/release.keystore" >> "$GITHUB_ENV"
+              echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=$KEYSTORE_USER" >> "$GITHUB_ENV"
+              echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
+              MODE=release
+            else
+              echo "::warning::Secret keystore release belum diisi, build memakai debug."
+            fi
+          fi
+          echo "EXPORT_MODE=$MODE" >> "$GITHUB_ENV"
+
+      - name: Atur editor settings Godot
+        run: |
+          mkdir -p "$HOME/.config/godot"
+          S="$HOME/.config/godot/editor_settings-4.4.tres"
+          {
+            echo '[gd_resource type="EditorSettings" format=3]'
+            echo '[resource]'
+            echo "export/android/android_sdk_path = \"$ANDROID_SDK_ROOT\""
+            echo "export/android/java_sdk_path = \"$JAVA_HOME\""
+            echo "export/android/debug_keystore = \"$GODOT_ANDROID_KEYSTORE_DEBUG_PATH\""
+            echo 'export/android/debug_keystore_user = "androiddebugkey"'
+            echo 'export/android/debug_keystore_pass = "android"'
+          } > "$S"
+
+      - name: Import aset dan cek skrip
+        run: |
+          mkdir -p build/logs
+          # Import kadang keluar dengan kode non-nol saat quit headless; yang dinilai adalah isi log.
+          godot --headless --path . --import 2>&1 | tee build/logs/import.log || true
+          godot --headless --path . --import 2>&1 | tee -a build/logs/import.log || true
+          if grep -E "SCRIPT ERROR|Parse Error" build/logs/import.log; then
+            echo "::error::Ada error skrip saat import, lihat log di atas."; exit 1
+          fi
+          if [ -f tests/run_headless_checks.gd ]; then
+            godot --headless --path . --script res://tests/run_headless_checks.gd 2>&1 | tee build/logs/checks.log
+            if grep -E "SCRIPT ERROR|Parse Error|FAIL" build/logs/checks.log; then
+              echo "::error::Cek headless gagal."; exit 1
+            fi
+          fi
+
+      - name: Export APK
+        run: |
+          mkdir -p build/android
+          OUT="build/android/Embervale-${EXPORT_MODE}-${GITHUB_RUN_NUMBER}.apk"
+          if [ "$EXPORT_MODE" = "release" ]; then
+            godot --headless --path . --export-release "Android" "$OUT" 2>&1 | tee build/logs/export.log
+          else
+            godot --headless --path . --export-debug "Android" "$OUT" 2>&1 | tee build/logs/export.log
+          fi
+          test -s "$OUT" || { echo "::error::APK tidak terbentuk. Lihat build/logs/export.log"; exit 1; }
+          unzip -tq "$OUT" >/dev/null || { echo "::error::APK rusak (unzip -t gagal)"; exit 1; }
+          echo "OUT_APK=$OUT" >> "$GITHUB_ENV"
+          ls -lh "$OUT"
+          {
+            echo "### Embervale APK ($EXPORT_MODE)"
+            echo "- File: \`$(basename "$OUT")\`"
+            echo "- Ukuran: $(du -h "$OUT" | cut -f1)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Embervale-Android-APK
+          path: ${{ env.OUT_APK }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload log build
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: build/logs
+          if-no-files-found: ignore
+          retention-days: 7

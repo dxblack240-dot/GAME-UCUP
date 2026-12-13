@@ -1,0 +1,121 @@
+name: Extract ZIP
+
+# Cara pakai: upload file .zip ke root repo (lewat web GitHub), lalu workflow ini
+# jalan otomatis (atau Actions > Extract ZIP > Run workflow). Isi ZIP dipindah ke
+# root repo (tanpa folder GAME-UCUP-main), ZIP dihapus, di-commit, lalu build.yml dijalankan.
+#
+# CATATAN: GitHub melarang GITHUB_TOKEN mengubah .github/workflows. Folder itu hanya ikut
+# ditimpa bila secret EXTRACT_PAT (Personal Access Token dengan scope "repo" + "workflow")
+# diisi. Kalau tidak, ubah file workflow langsung lewat web GitHub.
+on:
+  workflow_dispatch:
+    inputs:
+      zip_file:
+        description: "Nama file ZIP di root repo (kosongkan = ZIP terbaru)"
+        required: false
+        default: ""
+      clean:
+        description: "Hapus semua file lama dulu (kecuali .git dan .github)"
+        type: boolean
+        default: false
+      run_build:
+        description: "Jalankan build.yml setelah ekstrak"
+        type: boolean
+        default: true
+  push:
+    paths:
+      - "*.zip"
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: extract-zip
+  cancel-in-progress: false
+
+env:
+  BUILD_WORKFLOW: build.yml
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.EXTRACT_PAT || github.token }}
+
+      - name: Cari ZIP
+        id: find
+        env:
+          INPUT_ZIP: ${{ github.event.inputs.zip_file }}
+        run: |
+          if [ -n "$INPUT_ZIP" ]; then
+            ZIP="$INPUT_ZIP"
+          else
+            ZIP="$(ls -t ./*.zip 2>/dev/null | head -n1 | sed 's|^\./||')"
+          fi
+          if [ -z "$ZIP" ] || [ ! -f "$ZIP" ]; then
+            echo "::error::File ZIP tidak ditemukan di root repo."; exit 1
+          fi
+          unzip -tq "$ZIP" >/dev/null || { echo "::error::ZIP rusak: $ZIP"; exit 1; }
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+          echo "ZIP: $ZIP"
+
+      - name: Ekstrak ke root repo
+        env:
+          ZIP: ${{ steps.find.outputs.zip }}
+          CLEAN: ${{ github.event.inputs.clean }}
+          HAS_PAT: ${{ secrets.EXTRACT_PAT != '' }}
+        run: |
+          WORK="$RUNNER_TEMP/unzipped"
+          rm -rf "$WORK"; mkdir -p "$WORK"
+          unzip -q "$ZIP" -d "$WORK"
+          rm -rf "$WORK/__MACOSX"
+          find "$WORK" -name '.DS_Store' -delete
+
+          # Kalau ZIP hanya berisi satu folder (mis. GAME-UCUP-main), masuk ke dalamnya.
+          mapfile -t TOP < <(find "$WORK" -mindepth 1 -maxdepth 1)
+          if [ "${#TOP[@]}" -eq 1 ] && [ -d "${TOP[0]}" ]; then SRC="${TOP[0]}"; else SRC="$WORK"; fi
+          echo "Sumber: ${SRC#$WORK}"
+
+          test -f "$SRC/project.godot" || { echo "::error::project.godot tidak ada di dalam ZIP"; ls -la "$SRC"; exit 1; }
+
+          if [ "$CLEAN" = "true" ]; then
+            echo "Membersihkan file lama..."
+            find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github ! -name "$ZIP" -exec rm -rf {} +
+          fi
+
+          EXCL=(--exclude='.git/' --exclude="$ZIP")
+          if [ "$HAS_PAT" != "true" ]; then
+            EXCL+=(--exclude='.github/workflows/')
+            echo "::notice::EXTRACT_PAT kosong, .github/workflows dari ZIP dilewati."
+          fi
+          rsync -a "${EXCL[@]}" "$SRC"/ ./
+
+          rm -f "$ZIP"
+
+      - name: Commit dan push
+        id: commit
+        env:
+          ZIP: ${{ steps.find.outputs.zip }}
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Tidak ada perubahan."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git commit -q -m "Extract $ZIP ke root repo"
+            git push
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Jalankan build
+        if: steps.commit.outputs.changed == 'true' && (github.event_name == 'push' || github.event.inputs.run_build == 'true')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run "$BUILD_WORKFLOW" --ref "$GITHUB_REF_NAME"
